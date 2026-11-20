@@ -16,6 +16,27 @@ permissions:
   contents: read
 
 jobs:
+  # Whether the tag is a pre-release: one that ends in -alpha, -beta, -rc, -pre, -preview or -dev,
+  # with or without a number after it (v1.2.0-rc.1, v1.2.0-rc1; in a sidestream fork
+  # v0.8.2-mod.2-rc.1, while v0.8.2-mod.2 is a release). A pre-release is built as a release is and gets a GitHub pre-release with its files,
+  # to download and try: it goes to no registry or package repository, and starts no other workflow.
+  kind:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    outputs:
+      prerelease: ${{ steps.kind.outputs.prerelease }}
+    steps:
+      - id: kind
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          if printf '%s\n' "$TAG" | grep -Eq -- '-(alpha|beta|rc|pre|preview|dev)\.?[0-9]*$'; then
+            echo "prerelease=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "prerelease=false" >> "$GITHUB_OUTPUT"
+          fi
+
   # The project's ci.yml, its checks and tests: a release goes out only when they pass.
   # ./ rather than $/, which actionlint 1.7.12 does not know yet.
   ci: # zizmor: ignore[self-repository]
@@ -23,7 +44,7 @@ jobs:
 
   # Builds from the tag, with neither a secret nor a token that can write.
   build:
-    needs: ci
+    needs: [kind, ci]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     outputs:
@@ -43,15 +64,24 @@ jobs:
         id: meta
         env:
           TAG: ${{ github.ref_name }}
+          PRERELEASE: ${{ needs.kind.outputs.prerelease }}
         run: |
           read -r name version < <(python3 -c 'import tomllib; p = tomllib.load(open("pyproject.toml", "rb"))["project"]; print(p["name"], p["version"])')
-          if [ "v$version" != "$TAG" ]; then
+          # A pre-release keeps the version of the release it leads to.
+          if [ "$PRERELEASE" != true ] && [ "v$version" != "$TAG" ]; then
             echo "tag $TAG doesn't match version $version" >&2
             exit 1
           fi
           echo "name=$name" >> "$GITHUB_OUTPUT"
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
+      # A pre-release is built with the tag's version, which .github/scripts/release-version.py
+      # writes into this checkout alone: the repository's manifest keeps the version of the release
+      # the pre-release leads to. For a release RELEASE_VERSION is empty and nothing is changed.
+      - name: Give a pre-release the tag's version
+        env:
+          RELEASE_VERSION: ${{ needs.kind.outputs.prerelease == 'true' && github.ref_name || '' }}
+        run: python3 .github/scripts/release-version.py
       - name: Build
         run: |
           uv build
@@ -64,7 +94,9 @@ jobs:
           if-no-files-found: error
 
   testpypi:
-    needs: build
+    needs: [kind, build]
+    # Not for a pre-release, nor the jobs that wait for this one.
+    if: needs.kind.outputs.prerelease != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     environment: testpypi
@@ -120,7 +152,9 @@ jobs:
       - run: uvx twine==7.0.0 upload --non-interactive dist/*
 
   github-release:
-    needs: pypi
+    needs: [kind, pypi]
+    # Also when the jobs before it were skipped for a pre-release; never after one that failed.
+    if: ${{ !failure() && !cancelled() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -133,4 +167,5 @@ jobs:
       - env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
-        run: gh release create "$TAG" dist/* -R "$GITHUB_REPOSITORY" --verify-tag --title "$TAG" --generate-notes
+          PRERELEASE: ${{ needs.kind.outputs.prerelease }}
+        run: gh release create "$TAG" dist/* -R "$GITHUB_REPOSITORY" --verify-tag --title "$TAG" --generate-notes --prerelease="$PRERELEASE"
