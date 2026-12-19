@@ -166,8 +166,8 @@ mapo [-h] [-j N] [--only [KEY ...]] [--man] [--version] STEP
 示例：
 
 ```bash
-mapo tool stems <字体_A> "<字体_B>@wght=400"
-mapo tool sheet <OUT.png> "永国あA" <字体_A> "<字体_B>@wght=400"
+mapo tool stems <FONT_A> "<FONT_B>@wght=400"
+mapo tool sheet <OUT.png> "永国あA" <FONT_A> "<FONT_B>@wght=400"
 ```
 
 这些工具是 `mapotofu.tools` 包里的模块，它们的函数可以导入；它们所用的两个模块也可以：`mapotofu.tools.raster`（按上面的写法打开字体，把字形栅格化）和 `mapotofu.tools.skeleton`（把字形的骨架表示成图，给出笔画的粗细，并能沿笔画穿过交叉处追踪）。
@@ -176,7 +176,7 @@ mapo tool sheet <OUT.png> "永国あA" <字体_A> "<字体_B>@wght=400"
 from mapotofu.tools.raster import FontSource
 from mapotofu.tools.stems import font_stems
 
-print(font_stems(FontSource("<字体>")))
+print(font_stems(FontSource("<FONT>")))
 ```
 
 ### 手册
